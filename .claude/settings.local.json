@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(javac:*)",
+      "Bash(mvn:*)",
+      "Bash(\"C:\\Program Files\\NetBeans-16\\netbeans\\java\\maven\\bin\\mvn.cmd\" compile)",
+      "Bash(\"C:\\Program Files\\NetBeans-16\\netbeans\\java\\maven\\bin\\mvn.cmd\" clean compile package)",
+      "Bash(java:*)",
+      "Bash(\"C:\\Program Files\\NetBeans-16\\netbeans\\java\\maven\\bin\\mvn.cmd\" exec:java -Dexec.mainClass=\"org.carecode.lims.mw.HumaStar600\" -Dexec.args=\"test-connection\")",
+      "Bash(wmic:*)",
+      "Bash(\"C:\\Program Files\\NetBeans-16\\netbeans\\java\\maven\\bin\\mvn.cmd\" exec:java -Dexec.mainClass=\"org.carecode.lims.mw.HumaStar600\")"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

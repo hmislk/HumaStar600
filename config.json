@@ -1,12 +1,12 @@
 {
     "analyzerDetails": {
-        "analyzerName": "SmartLytePlus",
-        "serialNumber": "0003",
-        "analyzerId": "225",
-        "analyzerIP": "192.168.203.205",
-        "analyzerPort": 8080,
-        "hostPort": 80,
-        "hostIp": "https://rh.carecode.org/rh/",
+        "analyzerName": "HumaStar600",
+        "serialNumber": "0001",
+        "analyzerId": "1517",
+        "analyzerPort": "6",
+	"analyzerIP": "COM1",
+        "hostPort": 8080,
+        "hostIp": "http://124.43.16.16/rh/",
         "communicationType": "TCP/IP",
         "socketCommunicationType": "Client",
         "resultSendingCriteria": "Sample",
@@ -16,11 +16,11 @@
         "sampleIdSendingDelay": "0",
         "resultSendingDelay": "0",
         "qcResultSendingInUse": "Yes",
-        "departmentAnalyzerId": "198593",
-        "departmentId": "9039"
+        "departmentAnalyzerId": "2196161",
+        "departmentId": "484"
     },
     "limsSettings": {
-        "limsServerBaseUrl": "https://rh.carecode.org/rh/api/middleware",
+        "limsServerBaseUrl": "http://124.43.16.16/rh/api/middleware",
         "username": "buddhika",
         "password": "CHANGE_ME"
     }

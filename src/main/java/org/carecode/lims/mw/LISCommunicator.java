@@ -156,7 +156,7 @@ public class LISCommunicator {
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "application/json");
             conn.setDoOutput(true);
-
+            
             String jsonInputString = gson.toJson(dataBundle);
             try (OutputStream os = conn.getOutputStream()) {
                 byte[] input = jsonInputString.getBytes("utf-8");

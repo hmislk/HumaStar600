@@ -25,8 +25,8 @@ public class HumaStar600 {
     // Serial Port object
     private static SerialPort analyzerPort;
 
-    // Analyzer settings
-    private static final int BAUD_RATE = 38400;
+    // Analyzer settings (based on HumaStar600 default configuration)
+    private static final int BAUD_RATE = 38400;  // Updated to match analyzer default
     private static final int DATA_BITS = 8;
     private static final int STOP_BITS = SerialPort.ONE_STOP_BIT;
     private static final int PARITY = SerialPort.ODD_PARITY;
@@ -70,10 +70,81 @@ public class HumaStar600 {
         loadSettings();
         if (middlewareSettings != null) {
             limsUtils = new LISCommunicator(logger, middlewareSettings);
+
+            if (args.length > 0 && "test-connection".equals(args[0])) {
+                testConnectionOnly();
+                return;
+            }
+
             listenToAnalyzer();
         } else {
             logger.error("Failed to load settings.");
         }
+    }
+
+    public static void testConnectionOnly() {
+        logger.info("Running connection test only...");
+        System.out.println("Running connection test only...");
+
+        logConnectionSettings();
+
+        analyzerPort = SerialPort.getCommPort(middlewareSettings.getAnalyzerDetails().getAnalyzerIP());
+        analyzerPort.setBaudRate(BAUD_RATE);
+        analyzerPort.setNumDataBits(DATA_BITS);
+        analyzerPort.setNumStopBits(STOP_BITS);
+        analyzerPort.setParity(PARITY);
+
+        if (!analyzerPort.openPort()) {
+            logger.error("Failed to open serial port: " + middlewareSettings.getAnalyzerDetails().getAnalyzerIP());
+            System.out.println("Failed to open serial port: " + middlewareSettings.getAnalyzerDetails().getAnalyzerIP());
+            return;
+        }
+
+        logger.info("Port opened: " + analyzerPort.getSystemPortName());
+        System.out.println("Port opened: " + analyzerPort.getSystemPortName());
+
+        boolean connectionResult = testAnalyzerConnection(5000);
+
+        if (connectionResult) {
+            logger.info("Connection test SUCCESSFUL - HumaStar600 is responding correctly");
+            System.out.println("Connection test SUCCESSFUL - HumaStar600 is responding correctly");
+        } else {
+            logger.error("Connection test FAILED - HumaStar600 is not responding");
+            System.out.println("Connection test FAILED - HumaStar600 is not responding");
+            System.out.println("Troubleshooting tips:");
+            System.out.println("   1. Check if the analyzer is powered on");
+            System.out.println("   2. Verify COM port settings in config.json (currently: " + middlewareSettings.getAnalyzerDetails().getAnalyzerIP() + ")");
+            System.out.println("   3. Check cable connections");
+            System.out.println("   4. Ensure no other application is using the COM port");
+        }
+
+        analyzerPort.closePort();
+        logger.info("Port closed after connection test");
+        System.out.println("Port closed after connection test");
+    }
+
+    public static void logConnectionSettings() {
+        logger.info("=== HumaStar600 Connection Settings ===");
+        logger.info("COM Port: " + middlewareSettings.getAnalyzerDetails().getAnalyzerIP());
+        logger.info("Baud Rate: " + BAUD_RATE + " (HumaStar600 default: 38400)");
+        logger.info("Data Bits: " + DATA_BITS);
+        logger.info("Stop Bits: " + (STOP_BITS == SerialPort.ONE_STOP_BIT ? "1" : "2"));
+        logger.info("Parity: " + (PARITY == SerialPort.ODD_PARITY ? "Odd" : PARITY == SerialPort.EVEN_PARITY ? "Even" : "None"));
+        logger.info("Query Timeout: " + QUERY_TIMEOUT + "ms");
+        logger.info("Retry Wait Time: " + RETRY_WAIT_TIME + "ms");
+        logger.info("Time Between Messages: " + TIME_BETWEEN_MESSAGES + "ms");
+        logger.info("======================================");
+
+        System.out.println("=== HumaStar600 Connection Settings ===");
+        System.out.println("COM Port: " + middlewareSettings.getAnalyzerDetails().getAnalyzerIP());
+        System.out.println("Baud Rate: " + BAUD_RATE + " (HumaStar600 default: 38400)");
+        System.out.println("Data Bits: " + DATA_BITS);
+        System.out.println("Stop Bits: " + (STOP_BITS == SerialPort.ONE_STOP_BIT ? "1" : "2"));
+        System.out.println("Parity: " + (PARITY == SerialPort.ODD_PARITY ? "Odd" : PARITY == SerialPort.EVEN_PARITY ? "Even" : "None"));
+        System.out.println("Query Timeout: " + QUERY_TIMEOUT + "ms");
+        System.out.println("Retry Wait Time: " + RETRY_WAIT_TIME + "ms");
+        System.out.println("Time Between Messages: " + TIME_BETWEEN_MESSAGES + "ms");
+        System.out.println("======================================");
     }
 
     public static void loadSettings() {
@@ -87,6 +158,8 @@ public class HumaStar600 {
     }
 
     public static void listenToAnalyzer() {
+        logConnectionSettings();
+
         analyzerPort = SerialPort.getCommPort(middlewareSettings.getAnalyzerDetails().getAnalyzerIP());
 
         analyzerPort.setBaudRate(BAUD_RATE);
@@ -99,24 +172,48 @@ public class HumaStar600 {
             return;
         }
 
-        logger.info("Listening to analyzer on port: " + analyzerPort.getSystemPortName());
+        logger.info("Port opened: " + analyzerPort.getSystemPortName());
+        System.out.println("Port opened: " + analyzerPort.getSystemPortName());
+
+        if (testAnalyzerConnection()) {
+            logger.info("Analyzer connection test passed - Ready to receive data");
+            System.out.println("Analyzer connection test passed - Ready to receive data");
+        } else {
+            logger.warn("Analyzer connection test failed - Check analyzer status and cable connections");
+            System.out.println("Analyzer connection test failed - Check analyzer status and cable connections");
+        }
 
         new Thread(() -> {
             byte[] buffer = new byte[READ_BUFFER_SIZE];
 
             while (true) {
                 try {
-                    if (analyzerPort.bytesAvailable() > 0) {
+                    int available = analyzerPort.bytesAvailable();
+                    if (available > 0) {
                         int numRead = analyzerPort.readBytes(buffer, buffer.length);
-                        String received = new String(buffer, 0, numRead, ENCODING);
-                        partialMessageBuffer.append(received);
 
-                        // Handle complete ASTM message if EOT is found
-                        if (received.indexOf(EOT) != -1) {
-                            String fullMessage = partialMessageBuffer.toString();
-                            partialMessageBuffer.setLength(0); // clear buffer
+                        for (int i = 0; i < numRead; i++) {
+                            byte b = buffer[i];
 
-                            handleAstmMessage(fullMessage);
+                            // Step 1: Respond to ENQ
+                            if (b == ENQ) {
+                                logger.info("📥 Received ENQ from analyzer");
+                                sendAck();
+                                continue;
+                            }
+
+                            // Step 2: Buffer character
+                            partialMessageBuffer.append((char) b);
+
+                            // 🧩 Step 3: If EOT, process full message
+                            if (b == EOT) {
+                                String fullMessage = partialMessageBuffer.toString();
+                                partialMessageBuffer.setLength(0);
+
+                                logger.info("📦 Full ASTM message detected (ending with EOT)");
+                                logger.info("🧾 Message content (raw): " + sanitizeAscii(fullMessage));
+                                handleAstmMessage(fullMessage);
+                            }
                         }
                     }
 
@@ -126,6 +223,18 @@ public class HumaStar600 {
                 }
             }
         }).start();
+    }
+
+    private static String toHexString(byte[] buffer, int length) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < length; i++) {
+            sb.append(String.format("%02X ", buffer[i]));
+        }
+        return sb.toString().trim();
+    }
+
+    private static String sanitizeAscii(String data) {
+        return data.replaceAll("[^\\x20-\\x7E\\r\\n]", ".");
     }
 
     private static void handleAstmMessage(String message) {
@@ -354,6 +463,85 @@ public class HumaStar600 {
             }
         } catch (Exception e) {
             logger.error("Failed to send NAK", e);
+        }
+    }
+
+    public static boolean testAnalyzerConnection() {
+        return testAnalyzerConnection(QUERY_TIMEOUT);
+    }
+
+    public static boolean testAnalyzerConnection(int timeoutMs) {
+        if (analyzerPort == null || !analyzerPort.isOpen()) {
+            logger.error("Serial port is not open. Cannot test analyzer connection.");
+            return false;
+        }
+
+        logger.info("Testing analyzer connection by sending ENQ and waiting for ACK...");
+        System.out.println("Testing analyzer connection by sending ENQ and waiting for ACK...");
+
+        try {
+            byte[] buffer = new byte[READ_BUFFER_SIZE];
+            analyzerPort.setComPortTimeouts(SerialPort.TIMEOUT_READ_BLOCKING, timeoutMs, 0);
+
+            // Send ENQ with detailed logging
+            logger.info("Sending ENQ (0x05) to analyzer...");
+            System.out.println("Sending ENQ (0x05) to analyzer...");
+            int bytesWritten = analyzerPort.writeBytes(new byte[]{ENQ}, 1);
+            logger.info("Bytes written: " + bytesWritten);
+            System.out.println("Bytes written: " + bytesWritten);
+
+            long startTime = System.currentTimeMillis();
+            int totalBytesReceived = 0;
+
+            while (System.currentTimeMillis() - startTime < timeoutMs) {
+                int available = analyzerPort.bytesAvailable();
+                if (available > 0) {
+                    int numRead = analyzerPort.readBytes(buffer, Math.min(available, buffer.length));
+                    totalBytesReceived += numRead;
+
+                    // Log received bytes in hex format
+                    StringBuilder hexString = new StringBuilder();
+                    for (int i = 0; i < numRead; i++) {
+                        hexString.append(String.format("0x%02X ", buffer[i]));
+                    }
+                    logger.info("Received " + numRead + " bytes: " + hexString.toString());
+                    System.out.println("Received " + numRead + " bytes: " + hexString.toString());
+
+                    for (int i = 0; i < numRead; i++) {
+                        byte receivedByte = buffer[i];
+                        if (receivedByte == ACK) {
+                            logger.info("SUCCESS: ACK (0x06) received from analyzer - Connection is working!");
+                            System.out.println("SUCCESS: ACK (0x06) received from analyzer - Connection is working!");
+                            return true;
+                        } else if (receivedByte == NAK) {
+                            logger.warn("NAK (0x15) received from analyzer - Analyzer is responding but not ready");
+                            System.out.println("NAK (0x15) received from analyzer - Analyzer is responding but not ready");
+                            return false;
+                        } else {
+                            logger.info("Unexpected byte received: 0x" + String.format("%02X", receivedByte));
+                            System.out.println("Unexpected byte received: 0x" + String.format("%02X", receivedByte));
+                        }
+                    }
+                }
+
+                try {
+                    Thread.sleep(50);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+
+            logger.warn("TIMEOUT: No ACK received within " + timeoutMs + "ms. Total bytes received: " + totalBytesReceived);
+            System.out.println("TIMEOUT: No ACK received within " + timeoutMs + "ms. Total bytes received: " + totalBytesReceived);
+            return false;
+
+        } catch (Exception e) {
+            logger.error("Error testing analyzer connection", e);
+            System.out.println("Error testing analyzer connection: " + e.getMessage());
+            return false;
+        } finally {
+            analyzerPort.setComPortTimeouts(SerialPort.TIMEOUT_NONBLOCKING, 0, 0);
         }
     }
 
