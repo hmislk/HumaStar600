@@ -148,31 +148,141 @@ public class LISCommunicator {
     }
 
     public void pushResults(DataBundle dataBundle) {
+        String pushResultsEndpoint = null;
+        String jsonInputString = null;
+
         try {
-            String pushResultsEndpoint = middlewareSettings.getLimsSettings().getLimsServerBaseUrl() + "/test_results";
+            pushResultsEndpoint = middlewareSettings.getLimsSettings().getLimsServerBaseUrl() + "/test_results";
+            logger.info("=== LIMS Communication Debug Info ===");
+            logger.info("LIMS URL: " + pushResultsEndpoint);
+            logger.info("HTTP Method: POST");
+            logger.info("Content-Type: application/json");
+
+            // Convert DataBundle to JSON and log it
+            jsonInputString = gson.toJson(dataBundle);
+            logger.info("=== JSON Payload Being Sent ===");
+            logger.info(jsonInputString);
+            logger.info("=== JSON Payload Length: " + jsonInputString.length() + " bytes ===");
+
+            // Log individual components for easier debugging
+            logger.info("=== DataBundle Components ===");
+            if (dataBundle.getPatientRecord() != null) {
+                PatientRecord pr = dataBundle.getPatientRecord();
+                logger.info("Patient ID: " + pr.getPatientId());
+                logger.info("Patient Name: " + pr.getPatientName());
+                logger.info("Patient Additional ID: " + pr.getAdditionalId());
+                logger.info("Patient DOB: " + pr.getDob());
+                logger.info("Patient Sex: " + pr.getPatientSex());
+            } else {
+                logger.warn("Patient Record is NULL!");
+            }
+
+            logger.info("Number of Results: " + (dataBundle.getResultsRecords() != null ? dataBundle.getResultsRecords().size() : 0));
+            if (dataBundle.getResultsRecords() != null) {
+                for (int i = 0; i < dataBundle.getResultsRecords().size(); i++) {
+                    ResultsRecord rr = dataBundle.getResultsRecords().get(i);
+                    logger.info("Result " + (i+1) + ":");
+                    logger.info("  Test Code: " + rr.getTestCode());
+                    logger.info("  Result Value String: " + rr.getResultValueString());
+                    logger.info("  Result Value (numeric): " + rr.getResultValue());
+                    logger.info("  Units: " + rr.getResultUnits());
+                    logger.info("  Flag: " + rr.getFlag());
+                    logger.info("  Sample Type: " + rr.getSampleType());
+                    logger.info("  Instrument: " + rr.getInstrumentName());
+                    logger.info("  Sample ID: " + rr.getSampleId());
+                    logger.info("  Result DateTime: " + rr.getResultDateTime());
+                    logger.info("  Min Value: " + rr.getMinimumValue());
+                    logger.info("  Max Value: " + rr.getMaximumValue());
+                }
+            }
+
+            // Log middleware settings for debugging
+            if (dataBundle.getMiddlewareSettings() != null) {
+                logger.info("Analyzer Details Present: " + (dataBundle.getMiddlewareSettings().getAnalyzerDetails() != null));
+                logger.info("LIMS Settings Present: " + (dataBundle.getMiddlewareSettings().getLimsSettings() != null));
+                if (dataBundle.getMiddlewareSettings().getAnalyzerDetails() != null) {
+                    logger.info("Analyzer Name: " + dataBundle.getMiddlewareSettings().getAnalyzerDetails().getAnalyzerName());
+                    logger.info("Department ID: " + dataBundle.getMiddlewareSettings().getAnalyzerDetails().getDepartmentId());
+                }
+            }
+
+            logger.info("=====================================");
+
             URL url = new URL(pushResultsEndpoint);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("Accept", "application/json");
             conn.setDoOutput(true);
-            
-            String jsonInputString = gson.toJson(dataBundle);
+
+            // Log connection details
+            logger.info("Establishing connection to: " + url.toString());
+
             try (OutputStream os = conn.getOutputStream()) {
                 byte[] input = jsonInputString.getBytes("utf-8");
                 os.write(input, 0, input.length);
+                logger.info("Request sent successfully. Waiting for response...");
             }
 
-            try (BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream(), "utf-8"))) {
+            // Get response code first
+            int responseCode = conn.getResponseCode();
+            logger.info("HTTP Response Code: " + responseCode);
+
+            // Handle both success and error responses
+            BufferedReader in;
+            if (responseCode >= 200 && responseCode < 300) {
+                in = new BufferedReader(new InputStreamReader(conn.getInputStream(), "utf-8"));
+                logger.info("Reading success response...");
+            } else {
+                in = new BufferedReader(new InputStreamReader(conn.getErrorStream(), "utf-8"));
+                logger.warn("Reading error response (HTTP " + responseCode + ")...");
+            }
+
+            try {
                 String inputLine;
                 StringBuilder response = new StringBuilder();
                 while ((inputLine = in.readLine()) != null) {
                     response.append(inputLine);
                 }
-                logger.info("Response from server: " + response.toString());
+
+                String responseBody = response.toString();
+                logger.info("=== LIMS Server Response ===");
+                logger.info("Response Body: " + responseBody);
+                logger.info("Response Length: " + responseBody.length() + " bytes");
+
+                // Parse and analyze the response for failure details
+                if (responseBody.contains("\"status\":\"Failure\"") || responseBody.contains("\"status\":\"failure\"")) {
+                    logger.warn("⚠️  LIMS returned FAILURE status!");
+                    logger.warn("This usually indicates data validation issues on LIMS side");
+                    logger.warn("Common causes:");
+                    logger.warn("  1. Patient ID not found in LIMS");
+                    logger.warn("  2. Test code not configured in LIMS");
+                    logger.warn("  3. Sample ID format validation failed");
+                    logger.warn("  4. Missing required fields");
+                    logger.warn("  5. Analyzer not registered in LIMS");
+                }
+
+                logger.info("============================");
+
+                // Log for Postman testing
+                logger.info("=== FOR POSTMAN TESTING ===");
+                logger.info("URL: " + pushResultsEndpoint);
+                logger.info("Method: POST");
+                logger.info("Headers: Content-Type: application/json");
+                logger.info("Body (raw JSON):");
+                logger.info(jsonInputString);
+                logger.info("===========================");
+
+            } finally {
+                in.close();
             }
+
         } catch (Exception e) {
-            logger.error("Failed to send results to LIMS", e);
+            logger.error("=== LIMS Communication Error ===");
+            logger.error("URL: " + pushResultsEndpoint);
+            logger.error("Payload: " + jsonInputString);
+            logger.error("Error Details: ", e);
+            logger.error("===============================");
         }
     }
 }

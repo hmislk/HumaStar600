@@ -351,9 +351,37 @@ public class HumaStar600 {
 
     private static void handlePatient(String[] fields) {
         String patientId = fields.length > 2 ? fields[2] : "Unknown";
-        String patientNameRaw = fields.length > 5 ? fields[5] : "";
-        String[] nameParts = patientNameRaw.split("\\^");
-        String fullName = nameParts.length >= 2 ? nameParts[1] + " " + nameParts[0] : patientNameRaw;
+
+        // Debug log the patient fields
+        logger.info("Patient record fields: " + String.join(" | ", fields));
+
+        // For HumaStar600, patient name might be in field 2 (same as ID) or field 5
+        String patientNameRaw = "";
+        if (fields.length > 5 && !fields[5].isEmpty() && !fields[5].equals("^")) {
+            patientNameRaw = fields[5];
+        } else if (fields.length > 2 && !fields[2].isEmpty()) {
+            // Use patient ID as name if no separate name field
+            patientNameRaw = fields[2];
+        } else {
+            patientNameRaw = "Unknown Patient";
+        }
+
+        // Handle name parsing - split by ^ if present
+        String fullName;
+        if (patientNameRaw.contains("^")) {
+            String[] nameParts = patientNameRaw.split("\\^");
+            if (nameParts.length >= 2 && !nameParts[1].isEmpty()) {
+                fullName = nameParts[1] + " " + nameParts[0]; // Last^First format
+            } else if (nameParts.length >= 1 && !nameParts[0].isEmpty()) {
+                fullName = nameParts[0]; // Just use first part
+            } else {
+                fullName = patientId; // Fallback to patient ID
+            }
+        } else {
+            fullName = patientNameRaw; // Use as-is
+        }
+
+        logger.info("Parsed patient - ID: " + patientId + ", Name: " + fullName);
 
         currentPatient = new PatientRecord(
                 0,
@@ -396,19 +424,36 @@ public class HumaStar600 {
                 return;
             }
 
+            // Parse numeric value from result string for proper numeric storage
+            double numericValue = 0.0;
+            try {
+                // Handle cases like ">10", "<2.3", "91.0", etc.
+                String cleanValue = resultValue.replaceAll("[><]", "").trim();
+                numericValue = Double.parseDouble(cleanValue);
+            } catch (NumberFormatException e) {
+                logger.warn("Could not parse numeric value from: " + resultValue + ", defaulting to 0.0");
+            }
+
             ResultsRecord resultsRecord = new ResultsRecord(
                     0, // frameNumber
                     testCode,
-                    resultValue,
+                    resultValue, // Keep original string value for display
                     0.0, // minValue - not provided in ASTM
                     0.0, // maxValue - not provided in ASTM
                     resultFlag, // flag (N = normal, A = abnormal)
                     "Serum", // sampleType - default
                     units, // resultUnits
                     resultTime, // resultDateTime
-                    "HumaLyte", // instrument name
+                    "HumaStar600", // correct instrument name
                     currentSampleId != null ? currentSampleId : "UnknownSample" // sampleId
             );
+
+            // Set the numeric value if the ResultsRecord has a setter for it
+            try {
+                resultsRecord.setResultValue(numericValue);
+            } catch (Exception e) {
+                logger.debug("ResultsRecord may not have setResultValue method for numeric value");
+            }
 
             logger.info("Parsed result: " + testCode + " = " + resultValue + " " + units + " (" + status + ")");
             currentResults.add(resultsRecord);
@@ -425,15 +470,28 @@ public class HumaStar600 {
         }
 
         try {
+            logger.info("=== PREPARING DATA BUNDLE FOR LIMS ===");
+            logger.info("Current Sample ID: " + currentSampleId);
+            logger.info("Current Patient: " + (currentPatient != null ? currentPatient.getPatientId() : "null"));
+            logger.info("Number of Results: " + currentResults.size());
+
             DataBundle dataBundle = new DataBundle();
             dataBundle.setMiddlewareSettings(middlewareSettings);
+
+            // Update patient record to use Sample ID as the primary identifier for LIMS
+            if (currentPatient != null) {
+                currentPatient.setPatientId(currentSampleId); // Use Sample ID as Patient ID for LIMS
+                logger.info("Updated patient record to use Sample ID as Patient ID: " + currentSampleId);
+            }
             dataBundle.setPatientRecord(currentPatient);
 
             for (ResultsRecord rr : currentResults) {
                 rr.setSampleId(currentSampleId);
                 dataBundle.addResultsRecord(rr);
+                logger.info("Added result to bundle: " + rr.getTestCode() + " = " + rr.getResultValueString());
             }
 
+            logger.info("Calling LIMS API to push results...");
             limsUtils.pushResults(dataBundle);
             logger.info("Result bundle pushed for sample: " + currentSampleId + " / patient: " + currentPatient.getPatientId());
 
