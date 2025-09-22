@@ -195,9 +195,10 @@ public class HumaStar600 {
                         for (int i = 0; i < numRead; i++) {
                             byte b = buffer[i];
 
-                            // Step 1: Respond to ENQ
+                            // Step 1: Respond to ENQ with slight delay
                             if (b == ENQ) {
                                 logger.info("📥 Received ENQ from analyzer");
+                                Thread.sleep(50); // Small delay before ACK
                                 sendAck();
                                 continue;
                             }
@@ -205,14 +206,41 @@ public class HumaStar600 {
                             // Step 2: Buffer character
                             partialMessageBuffer.append((char) b);
 
-                            // 🧩 Step 3: If EOT, process full message
+                            // Step 3: Check for ETX (end of frame) to process individual ASTM frames
+                            if (b == ETX) {
+                                // Extract the frame (everything after last STX up to ETX)
+                                String messageContent = partialMessageBuffer.toString();
+                                int lastStxIndex = messageContent.lastIndexOf(STX);
+
+                                if (lastStxIndex != -1) {
+                                    String frame = messageContent.substring(lastStxIndex + 1, messageContent.length() - 1); // exclude STX and ETX
+
+                                    // Send ACK for this frame
+                                    Thread.sleep(50); // Small delay before ACK
+                                    sendAck();
+
+                                    // Process the frame
+                                    handleAstmFrame(frame);
+                                }
+                                continue;
+                            }
+
+                            // Step 4: If EOT, complete the message sequence
                             if (b == EOT) {
                                 String fullMessage = partialMessageBuffer.toString();
                                 partialMessageBuffer.setLength(0);
 
-                                logger.info("📦 Full ASTM message detected (ending with EOT)");
-                                logger.info("🧾 Message content (raw): " + sanitizeAscii(fullMessage));
-                                handleAstmMessage(fullMessage);
+                                logger.info("📦 Complete ASTM sequence received (ending with EOT)");
+                                logger.info("🧾 Full message: " + sanitizeAscii(fullMessage));
+
+                                // Send final EOT acknowledgment after small delay
+                                Thread.sleep(100);
+                                try {
+                                    analyzerPort.writeBytes(new byte[]{EOT}, 1);
+                                    logger.info("Final EOT sent to analyzer to confirm sequence completion");
+                                } catch (Exception e) {
+                                    logger.error("Failed to send final EOT response", e);
+                                }
                             }
                         }
                     }
@@ -237,70 +265,61 @@ public class HumaStar600 {
         return data.replaceAll("[^\\x20-\\x7E\\r\\n]", ".");
     }
 
-    private static void handleAstmMessage(String message) {
+    private static void handleAstmFrame(String frame) {
         try {
-            logger.info("Full ASTM Message Received:\n" + message.replaceAll("[\\x02\\x03\\x04\\x05\\x06\\x15]", ""));
+            // Remove trailing CR, LF and checksum if present
+            frame = frame.replaceAll("[\\r\\n]", "").trim();
 
-            String[] frames = message.split(String.valueOf(STX));
-            for (String frame : frames) {
-                if (frame == null || frame.trim().isEmpty()) {
-                    continue;
-                }
-
-                // Remove trailing ETX, CR, LF and checksum block if present
-                int etxIndex = frame.indexOf(ETX);
-                if (etxIndex != -1) {
-                    frame = frame.substring(0, etxIndex);
-                }
-
-                frame = frame.replaceAll("[\\r\\n]", "").trim();
-
-                if (frame.isEmpty()) {
-                    continue;
-                }
-
-                // Get ASTM record type (e.g., H, P, O, R, Q, L)
-                String[] fields = frame.split("\\|");
-                if (fields.length < 1) {
-                    logger.warn("ASTM frame without valid delimiter: " + frame);
-                    continue;
-                }
-
-                String recordType = fields[0].trim();
-
-                // Handle sequence numbers (e.g., "1H" -> "H", "2P" -> "P")
-                String baseRecordType = recordType.replaceFirst("^\\d+", "");
-
-                switch (baseRecordType) {
-                    case "H":
-                        handleHeader(fields);
-                        break;
-                    case "P":
-                        handlePatient(fields);
-                        break;
-                    case "O":
-                        handleOrder(fields);
-                        break;
-                    case "R":
-                        handleResult(fields);
-                        break;
-                    case "Q":
-                        handleQuery(fields);
-                        break;
-                    case "L":
-                        handleTerminator(fields);
-                        break;
-                    default:
-                        logger.warn("Unhandled ASTM record type: " + recordType + " (base: " + baseRecordType + ")");
-                }
+            // Remove checksum (last 2 characters after ETX)
+            if (frame.length() > 2) {
+                frame = frame.substring(0, frame.length() - 2); // Remove checksum
             }
 
-            // Send ACK after processing the complete ASTM message
-            sendAck();
-            logger.info("ACK sent after processing ASTM message");
+            if (frame.isEmpty()) {
+                return;
+            }
+
+            // Get ASTM record type (e.g., H, P, O, R, Q, L)
+            String[] fields = frame.split("\\|");
+            if (fields.length < 1) {
+                logger.warn("ASTM frame without valid delimiter: " + frame);
+                return;
+            }
+
+            String recordType = fields[0].trim();
+
+            // Handle sequence numbers (e.g., "1H" -> "H", "2P" -> "P")
+            String baseRecordType = recordType.replaceFirst("^\\d+", "");
+
+            logger.info("Processing ASTM record: " + recordType + " -> " + baseRecordType + " | " + String.join("|", fields));
+
+            switch (baseRecordType) {
+                case "H":
+                    handleHeader(fields);
+                    break;
+                case "P":
+                    handlePatient(fields);
+                    break;
+                case "O":
+                    handleOrder(fields);
+                    break;
+                case "R":
+                    handleResult(fields);
+                    break;
+                case "Q":
+                    handleQuery(fields);
+                    // Send working list response after Q record
+                    sendWorkingListResponse();
+                    break;
+                case "L":
+                    handleTerminator(fields);
+                    break;
+                default:
+                    logger.warn("Unhandled ASTM record type: " + recordType + " (base: " + baseRecordType + ")");
+            }
 
         } catch (Exception e) {
-            logger.error("Error handling ASTM message", e);
+            logger.error("Error handling ASTM frame: " + frame, e);
         }
     }
 
@@ -627,5 +646,101 @@ public class HumaStar600 {
         } catch (Exception e) {
             logger.error("Error sending single result for: " + testCode, e);
         }
+    }
+
+    private static void sendWorkingListResponse() {
+        try {
+            logger.info("Sending working list response to analyzer following ASTM section 6.1 pattern");
+
+            // Wait for ENQ from analyzer before starting
+            Thread.sleep(100);
+
+            // Step 1: Send Header (H) record
+            String headerRecord = "1H|\\^&|||LIS|||||||P|1394-97|20240922143000";
+            sendAstmRecord(headerRecord, 1);
+
+            // Step 2: Send Patient (P) record
+            String patientRecord = "2P|1|TEST001||Doe^John||19800101|M|||||||||||||||||||";
+            sendAstmRecord(patientRecord, 2);
+
+            // Step 3: Send Order (O) record with test requests
+            String orderRecord = "3O|1|TEST001||^^^GLU^Glucose^L^^^BUN^Urea^L^^^CRE^Creatinine^L|R||||||A||||Serum|||||||||O";
+            sendAstmRecord(orderRecord, 3);
+
+            // Step 4: Send Terminator (L) record
+            String terminatorRecord = "4L|1|N";
+            sendAstmRecord(terminatorRecord, 4);
+
+            // Step 5: Send EOT to complete the transmission
+            Thread.sleep(50);
+            analyzerPort.writeBytes(new byte[]{EOT}, 1);
+            logger.info("Working list transmission completed with EOT");
+
+        } catch (Exception e) {
+            logger.error("Error sending working list response", e);
+        }
+    }
+
+    private static void sendAstmRecord(String record, int sequenceNumber) {
+        try {
+            // Calculate checksum for the record
+            String checksum = calculateChecksum(record);
+
+            // Build complete ASTM frame: STX + record + ETX + checksum + CR + LF
+            String frame = STX + record + ETX + checksum + CR + LF;
+
+            logger.info("Sending ASTM record " + sequenceNumber + ": " + record);
+
+            // Send the frame
+            byte[] frameBytes = frame.getBytes(ENCODING);
+            analyzerPort.writeBytes(frameBytes, frameBytes.length);
+
+            // Wait for ACK from analyzer
+            boolean ackReceived = waitForAck(2000);
+            if (ackReceived) {
+                logger.info("ACK received for record " + sequenceNumber);
+            } else {
+                logger.warn("No ACK received for record " + sequenceNumber + " - continuing anyway");
+            }
+
+            Thread.sleep(100); // Small delay between records
+
+        } catch (Exception e) {
+            logger.error("Error sending ASTM record " + sequenceNumber, e);
+        }
+    }
+
+    private static String calculateChecksum(String record) {
+        int sum = 0;
+        for (char c : record.toCharArray()) {
+            sum += (int) c;
+        }
+        int checksum = sum % 256;
+        return String.format("%02X", checksum);
+    }
+
+    private static boolean waitForAck(int timeoutMs) {
+        try {
+            byte[] buffer = new byte[1];
+            long startTime = System.currentTimeMillis();
+
+            while (System.currentTimeMillis() - startTime < timeoutMs) {
+                int available = analyzerPort.bytesAvailable();
+                if (available > 0) {
+                    int numRead = analyzerPort.readBytes(buffer, 1);
+                    if (numRead > 0 && buffer[0] == ACK) {
+                        return true;
+                    } else if (numRead > 0 && buffer[0] == NAK) {
+                        logger.warn("NAK received instead of ACK");
+                        return false;
+                    }
+                }
+                Thread.sleep(10);
+            }
+
+        } catch (Exception e) {
+            logger.error("Error waiting for ACK", e);
+        }
+        return false;
     }
 }
