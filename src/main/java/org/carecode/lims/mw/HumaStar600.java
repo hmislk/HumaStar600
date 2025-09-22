@@ -267,7 +267,11 @@ public class HumaStar600 {
                 }
 
                 String recordType = fields[0].trim();
-                switch (recordType) {
+
+                // Handle sequence numbers (e.g., "1H" -> "H", "2P" -> "P")
+                String baseRecordType = recordType.replaceFirst("^\\d+", "");
+
+                switch (baseRecordType) {
                     case "H":
                         handleHeader(fields);
                         break;
@@ -287,9 +291,14 @@ public class HumaStar600 {
                         handleTerminator(fields);
                         break;
                     default:
-                        logger.warn("Unhandled ASTM record type: " + recordType);
+                        logger.warn("Unhandled ASTM record type: " + recordType + " (base: " + baseRecordType + ")");
                 }
             }
+
+            // Send ACK after processing the complete ASTM message
+            sendAck();
+            logger.info("ACK sent after processing ASTM message");
+
         } catch (Exception e) {
             logger.error("Error handling ASTM message", e);
         }
