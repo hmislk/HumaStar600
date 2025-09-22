@@ -400,10 +400,14 @@ public class HumaStar600 {
                     0, // frameNumber
                     testCode,
                     resultValue,
-                    units,
-                    resultTime,
+                    0.0, // minValue - not provided in ASTM
+                    0.0, // maxValue - not provided in ASTM
+                    resultFlag, // flag (N = normal, A = abnormal)
+                    "Serum", // sampleType - default
+                    units, // resultUnits
+                    resultTime, // resultDateTime
                     "HumaLyte", // instrument name
-                    currentSampleId != null ? currentSampleId : "UnknownSample"
+                    currentSampleId != null ? currentSampleId : "UnknownSample" // sampleId
             );
 
             logger.info("Parsed result: " + testCode + " = " + resultValue + " " + units + " (" + status + ")");

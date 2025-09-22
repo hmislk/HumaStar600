@@ -23,3 +23,29 @@
 hs_err_pid*
 replay_pid*
 /target/
+
+# Configuration files with credentials
+config.json
+*.config
+application.properties
+application-*.properties
+
+# Documentation files
+docs/*.pdf
+
+# Log files and directories
+logs/
+*.log
+
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE specific files
+.vscode/
+.idea/
+
+# OS specific files
+Thumbs.db
+.DS_Store
