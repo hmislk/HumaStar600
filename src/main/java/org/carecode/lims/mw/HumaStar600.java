@@ -150,7 +150,7 @@ public class HumaStar600 {
 
     public static void loadSettings() {
         Gson gson = new Gson();
-        try (FileReader reader = new FileReader("config.json")) {
+        try (FileReader reader = new FileReader("D:\\ccmv\\settings\\HumaStar600\\config.json")) {
             middlewareSettings = gson.fromJson(reader, MiddlewareSettings.class);
             logger.info("Settings loaded from config.json");
         } catch (IOException e) {
@@ -177,11 +177,11 @@ public class HumaStar600 {
         System.out.println("Port opened: " + analyzerPort.getSystemPortName());
 
         if (testAnalyzerConnection()) {
-            logger.info("Analyzer connection test passed - Ready to receive data");
-            System.out.println("Analyzer connection test passed - Ready to receive data");
+            logger.info("HumaStar600 Analyzer connection test passed - Ready to receive data");
+            System.out.println("HumaStar600 Analyzer connection test passed - Ready to receive data");
         } else {
-            logger.warn("Analyzer connection test failed - Check analyzer status and cable connections");
-            System.out.println("Analyzer connection test failed - Check analyzer status and cable connections");
+            logger.warn("HumaStar600 Analyzer connection test failed - Check analyzer status and cable connections");
+            System.out.println("HumaStar600 Analyzer connection test failed - Check analyzer status and cable connections");
         }
 
         new Thread(() -> {
