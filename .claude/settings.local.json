@@ -14,7 +14,11 @@
       "Bash(dir D:HumaStar600logs)",
       "Bash(findstr:*)",
       "Bash(git rm:*)",
-      "Bash(dir logs)"
+      "Bash(dir logs)",
+      "Bash(dir:*)",
+      "Read(//d/RH/MaglumiX3/src/main/java/org/carecode/mw/lims/mw/MaglumiX3/**)",
+      "Read(//d/RH/MaglumiX3/**)",
+      "Read(//d/RH/ccmw-indikoplus/**)"
     ],
     "deny": [],
     "ask": []

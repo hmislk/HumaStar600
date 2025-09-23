@@ -15,6 +15,8 @@ import org.carecode.lims.libraries.MiddlewareSettings;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import org.carecode.lims.libraries.DataBundle;
+import java.util.ArrayList;
+import java.util.List;
 
 public class LISCommunicator {
 
@@ -28,8 +30,31 @@ public class LISCommunicator {
     }
 
     public void sendWorkingListToAnalyzer(String sampleId) {
-        // To be implemented: build ASTM response with H, P, O, L records
-        // and send it to the analyzer via serial port
+        try {
+            logger.info("Starting working list query for HumaStar600 sample ID: " + sampleId);
+
+            // Step 1: Query LIMS for patient and test data
+            WorkingListData workingListData = queryLIMSForWorkingList(sampleId);
+
+            if (workingListData == null) {
+                logger.warn("No working list data found for sample ID: " + sampleId + " - sending empty response");
+                HumaStar600.sendEmptyWorkingListResponse();
+                return;
+            }
+
+            // Step 2: Send ASTM working list response to HumaStar600
+            logger.info("Sending working list response to HumaStar600 for sample: " + sampleId);
+            HumaStar600.sendWorkingListResponse(workingListData);
+
+        } catch (Exception e) {
+            logger.error("Error sending working list to HumaStar600 for sample: " + sampleId, e);
+            // Send empty response to prevent analyzer timeout
+            try {
+                HumaStar600.sendEmptyWorkingListResponse();
+            } catch (Exception ex) {
+                logger.error("Failed to send empty working list response to HumaStar600", ex);
+            }
+        }
     }
 
     public Map<String, String> parseQueryParams(String query) {
@@ -283,6 +308,157 @@ public class LISCommunicator {
             logger.error("Payload: " + jsonInputString);
             logger.error("Error Details: ", e);
             logger.error("===============================");
+        }
+    }
+
+    public WorkingListData queryLIMSForWorkingList(String sampleId) {
+        String queryEndpoint = null;
+        try {
+            // Use the same pattern as MaglumiX3 - POST to test_orders_for_sample_requests
+            queryEndpoint = middlewareSettings.getLimsSettings().getLimsServerBaseUrl() + "/test_orders_for_sample_requests";
+
+            logger.info("Querying LIMS for test orders using endpoint: " + queryEndpoint);
+
+            URL url = new URL(queryEndpoint);
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setDoOutput(true);
+
+            // Create a simple query record for the sample ID
+            // Since QueryRecord might not be available, we'll create a simple JSON structure
+            DataBundle queryBundle = new DataBundle();
+            queryBundle.setMiddlewareSettings(middlewareSettings);
+
+            // Create a simple query structure - we'll add to queryRecords list if it exists
+            Map<String, Object> queryData = new HashMap<>();
+            queryData.put("sampleId", sampleId);
+            queryData.put("frameNumber", 0);
+
+            // Convert to JSON and send
+            String jsonPayload = "{\"middlewareSettings\":" + gson.toJson(middlewareSettings) +
+                               ",\"queryRecords\":[{\"sampleId\":\"" + sampleId + "\",\"frameNumber\":0}]," +
+                               "\"patientRecord\":null,\"resultsRecords\":[],\"orderRecords\":[]}";
+
+            logger.info("Sending query payload: " + jsonPayload);
+
+            // Send the request
+            try (OutputStream os = conn.getOutputStream()) {
+                byte[] input = jsonPayload.getBytes("utf-8");
+                os.write(input, 0, input.length);
+            }
+
+            int responseCode = conn.getResponseCode();
+            logger.info("LIMS query response code: " + responseCode);
+
+            if (responseCode == 200) {
+                BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream(), "utf-8"));
+                StringBuilder response = new StringBuilder();
+                String inputLine;
+                while ((inputLine = in.readLine()) != null) {
+                    response.append(inputLine);
+                }
+                in.close();
+
+                String responseBody = response.toString();
+                logger.info("LIMS query response: " + responseBody);
+
+                // Parse the DataBundle response and convert to WorkingListData
+                return parseDataBundleToWorkingList(responseBody);
+
+            } else {
+                logger.warn("LIMS query failed with response code: " + responseCode);
+                return null;
+            }
+
+        } catch (Exception e) {
+            logger.error("Error querying LIMS for sample: " + sampleId + ", URL: " + queryEndpoint, e);
+            return null;
+        }
+    }
+
+    private WorkingListData parseDataBundleToWorkingList(String jsonResponse) {
+        try {
+            // Parse the DataBundle response from LIMS
+            DataBundle dataBundle = gson.fromJson(jsonResponse, DataBundle.class);
+
+            if (dataBundle == null) {
+                logger.warn("Received null DataBundle from LIMS");
+                return null;
+            }
+
+            WorkingListData workingList = new WorkingListData();
+
+            // Extract patient information from DataBundle
+            PatientRecord patient = dataBundle.getPatientRecord();
+            if (patient != null) {
+                workingList.patientId = patient.getPatientId();
+                workingList.patientName = patient.getPatientName();
+                workingList.patientSex = patient.getPatientSex();
+                workingList.dateOfBirth = patient.getDob();
+            }
+
+            // Extract test orders from OrderRecords in DataBundle
+            if (dataBundle.getOrderRecords() != null && !dataBundle.getOrderRecords().isEmpty()) {
+                workingList.testCodes = new ArrayList<>();
+
+                // Use reflection or try to parse as JSON since we don't have direct access to OrderRecord class
+                String ordersJson = gson.toJson(dataBundle.getOrderRecords());
+                logger.info("Order records JSON: " + ordersJson);
+
+                try {
+                    List<Map<String, Object>> orders = gson.fromJson(ordersJson, List.class);
+                    for (Map<String, Object> order : orders) {
+                        // Extract test names
+                        Object testsObj = order.get("testNames");
+                        if (testsObj instanceof List) {
+                            List<String> tests = (List<String>) testsObj;
+                            workingList.testCodes.addAll(tests);
+                        }
+
+                        // Set sample ID from order if available
+                        if (workingList.sampleId == null) {
+                            workingList.sampleId = (String) order.get("sampleId");
+                        }
+                    }
+                } catch (Exception e) {
+                    logger.error("Error parsing order records from JSON", e);
+                }
+            }
+
+            // If no tests found in orders, check if there are default tests for HumaStar600
+            if (workingList.testCodes == null || workingList.testCodes.isEmpty()) {
+                workingList.testCodes = new ArrayList<>();
+                workingList.testCodes.add("Glu"); // Default test for HumaStar600
+            }
+
+            logger.info("Parsed working list from DataBundle - Patient: " + workingList.patientId +
+                       ", Sample: " + workingList.sampleId +
+                       ", Tests: " + workingList.testCodes);
+
+            return workingList;
+
+        } catch (Exception e) {
+            logger.error("Error parsing DataBundle response from LIMS", e);
+            return null;
+        }
+    }
+
+    // Inner class to hold working list data
+    public static class WorkingListData {
+        public String patientId;
+        public String patientName;
+        public String patientSex;
+        public String dateOfBirth;
+        public String sampleId;
+        public String sampleType;
+        public List<String> testCodes;
+
+        public WorkingListData() {
+            this.testCodes = new ArrayList<>();
+            this.sampleType = "Serum"; // Default
+            this.patientSex = "U"; // Unknown
         }
     }
 }

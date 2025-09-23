@@ -19,6 +19,7 @@ import java.util.List;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.carecode.lims.libraries.*;
+import org.carecode.lims.mw.LISCommunicator.WorkingListData;
 
 public class HumaStar600 {
 
@@ -308,8 +309,6 @@ public class HumaStar600 {
                     break;
                 case "Q":
                     handleQuery(fields);
-                    // Send working list response after Q record
-                    sendWorkingListResponse();
                     break;
                 case "L":
                     handleTerminator(fields);
@@ -464,6 +463,19 @@ public class HumaStar600 {
     }
 
     private static void handleTerminator(String[] fields) {
+        // Check if this is a query sequence terminator
+        if (pendingQuerySampleId != null) {
+            logger.info("Processing pending query for sample ID: " + pendingQuerySampleId);
+
+            // Process the working list query after the analyzer completes its Q sequence
+            limsUtils.sendWorkingListToAnalyzer(pendingQuerySampleId);
+
+            // Clear the pending query
+            pendingQuerySampleId = null;
+            return;
+        }
+
+        // Handle normal result terminator
         if (currentPatient == null || currentSampleId == null || currentResults.isEmpty()) {
             logger.warn("Skipping incomplete message (missing patient/sample/results)");
             return;
@@ -505,6 +517,8 @@ public class HumaStar600 {
         }
     }
 
+    private static String pendingQuerySampleId = null;
+
     private static void handleQuery(String[] fields) {
         try {
             // ASTM Q Record - Field 3 contains the sample ID or rack ID
@@ -522,8 +536,8 @@ public class HumaStar600 {
 
             logger.info("ASTM Query received for sample ID: " + sampleId);
 
-            // Delegate to LISCommunicator to send patient + order records
-            limsUtils.sendWorkingListToAnalyzer(sampleId);
+            // Store the sample ID for processing after the L terminator
+            pendingQuerySampleId = sampleId;
 
         } catch (Exception e) {
             logger.error("Error handling ASTM Q record", e);
@@ -710,51 +724,119 @@ public class HumaStar600 {
         }
     }
 
-    private static void sendWorkingListResponse() {
+    public static void sendWorkingListResponse(WorkingListData workingListData) {
         try {
-            logger.info("Sending working list response to analyzer following ASTM section 6.1 pattern");
+            logger.info("Sending dynamic working list response to analyzer following ASTM section 6.1 pattern");
+            logger.info("Patient: " + workingListData.patientId + ", Sample: " + workingListData.sampleId +
+                       ", Tests: " + workingListData.testCodes);
 
-            // Wait for ENQ from analyzer before starting
-            Thread.sleep(100);
+            // Wait for analyzer to be ready to receive our response
+            Thread.sleep(500);
 
-            // Step 1: Send Header (H) record
-            String headerRecord = "1H|\\^&|||LIS|||||||P|1394-97|20240922143000";
+            // Step 1: Send ENQ to initiate transmission
+            logger.info("Sending ENQ to start working list transmission");
+            analyzerPort.writeBytes(new byte[]{ENQ}, 1);
+            if (!waitForAck(3000)) {
+                logger.error("No ACK received for ENQ - aborting transmission");
+                return;
+            }
+            logger.info("ACK received for ENQ - starting ASTM transmission");
+
+            // Step 2: Send Header (H) record
+            String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+            String headerRecord = "1H|\\^&|||" + middlewareSettings.getAnalyzerDetails().getAnalyzerName() +
+                                 "|||||||P|1394-97|" + timestamp;
             sendAstmRecord(headerRecord, 1);
 
-            // Step 2: Send Patient (P) record
-            String patientRecord = "2P|1|TEST001||Doe^John||19800101|M|||||||||||||||||||";
+            // Step 3: Send Patient (P) record
+            String patientName = (workingListData.patientName != null && !workingListData.patientName.isEmpty())
+                               ? workingListData.patientName : "Unknown^Patient";
+            String dob = (workingListData.dateOfBirth != null) ? workingListData.dateOfBirth : "";
+            String sex = (workingListData.patientSex != null) ? workingListData.patientSex : "U";
+
+            String patientRecord = "2P|1|" + workingListData.patientId + "||" + patientName + "||" + dob + "|" + sex;
             sendAstmRecord(patientRecord, 2);
 
-            // Step 3: Send Order (O) record with test requests
-            String orderRecord = "3O|1|TEST001||^^^GLU^Glucose^L^^^BUN^Urea^L^^^CRE^Creatinine^L|R||||||A||||Serum|||||||||O";
+            // Step 4: Send Order (O) record with test requests
+            StringBuilder testOrderBuilder = new StringBuilder();
+            if (workingListData.testCodes != null && !workingListData.testCodes.isEmpty()) {
+                for (int i = 0; i < workingListData.testCodes.size(); i++) {
+                    if (i > 0) testOrderBuilder.append("\\");
+                    testOrderBuilder.append("^^^").append(workingListData.testCodes.get(i));
+                }
+            } else {
+                // Default tests if none specified
+                testOrderBuilder.append("^^^GLU\\^^^BUN\\^^^CRE");
+            }
+
+            String orderRecord = "3O|1|" + workingListData.sampleId + "||" + testOrderBuilder.toString() +
+                               "|R||||||A||||" + workingListData.sampleType + "|||||||||O";
             sendAstmRecord(orderRecord, 3);
 
-            // Step 4: Send Terminator (L) record
+            // Step 5: Send Terminator (L) record
             String terminatorRecord = "4L|1|N";
             sendAstmRecord(terminatorRecord, 4);
 
-            // Step 5: Send EOT to complete the transmission
+            // Step 6: Send EOT to complete the transmission
             Thread.sleep(50);
             analyzerPort.writeBytes(new byte[]{EOT}, 1);
-            logger.info("Working list transmission completed with EOT");
+            logger.info("Working list transmission completed with EOT for sample: " + workingListData.sampleId);
 
         } catch (Exception e) {
-            logger.error("Error sending working list response", e);
+            logger.error("Error sending working list response for sample: " + workingListData.sampleId, e);
+        }
+    }
+
+    public static void sendEmptyWorkingListResponse() {
+        try {
+            logger.info("Sending empty working list response (no data found)");
+
+            // Wait for analyzer to be ready
+            Thread.sleep(100);
+
+            // Step 1: Send ENQ to initiate transmission
+            analyzerPort.writeBytes(new byte[]{ENQ}, 1);
+            if (!waitForAck(2000)) {
+                logger.error("No ACK received for ENQ - aborting transmission");
+                return;
+            }
+
+            // Step 2: Send Header (H) record
+            String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMddHHmmss"));
+            String headerRecord = "1H|\\^&|||" + middlewareSettings.getAnalyzerDetails().getAnalyzerName() +
+                                 "|||||||P|1394-97|" + timestamp;
+            sendAstmRecord(headerRecord, 1);
+
+            // Step 3: Send Terminator (L) record with "I" (no information available)
+            String terminatorRecord = "2L|1|I";
+            sendAstmRecord(terminatorRecord, 2);
+
+            // Step 4: Send EOT to complete the transmission
+            Thread.sleep(50);
+            analyzerPort.writeBytes(new byte[]{EOT}, 1);
+            logger.info("Empty working list transmission completed with EOT");
+
+        } catch (Exception e) {
+            logger.error("Error sending empty working list response", e);
         }
     }
 
     private static void sendAstmRecord(String record, int sequenceNumber) {
         try {
-            // Calculate checksum for the record
-            String checksum = calculateChecksum(record);
+            // Build frame with STX + record + CR + ETX (IndikoPlus format)
+            String frameForChecksum = STX + record + CR + ETX;
 
-            // Build complete ASTM frame: STX + record + ETX + checksum + CR + LF
-            String frame = STX + record + ETX + checksum + CR + LF;
+            // Calculate checksum for the complete frame
+            String checksum = calculateChecksum(frameForChecksum);
+
+            // Build complete ASTM message: STX + record + CR + ETX + checksum + CR + LF
+            String completeMessage = frameForChecksum + checksum + CR + LF;
 
             logger.info("Sending ASTM record " + sequenceNumber + ": " + record);
+            logger.debug("Complete frame: " + completeMessage.replace(String.valueOf(STX), "<STX>").replace(String.valueOf(ETX), "<ETX>").replace(String.valueOf(CR), "<CR>").replace(String.valueOf(LF), "<LF>"));
 
             // Send the frame
-            byte[] frameBytes = frame.getBytes(ENCODING);
+            byte[] frameBytes = completeMessage.getBytes(ENCODING);
             analyzerPort.writeBytes(frameBytes, frameBytes.length);
 
             // Wait for ACK from analyzer
@@ -772,13 +854,39 @@ public class HumaStar600 {
         }
     }
 
-    private static String calculateChecksum(String record) {
-        int sum = 0;
-        for (char c : record.toCharArray()) {
-            sum += (int) c;
+    private static String calculateChecksum(String frame) {
+        String checksum = "00";
+        int sumOfChars = 0;
+        boolean complete = false;
+
+        for (int idx = 0; idx < frame.length(); idx++) {
+            int byteVal = frame.charAt(idx);
+
+            switch (byteVal) {
+                case 0x02: // STX
+                    sumOfChars = 0;
+                    break;
+                case 0x03: // ETX
+                case 0x17: // ETB
+                    sumOfChars += byteVal;
+                    complete = true;
+                    break;
+                default:
+                    sumOfChars += byteVal;
+                    break;
+            }
+
+            if (complete) {
+                break;
+            }
         }
-        int checksum = sum % 256;
-        return String.format("%02X", checksum);
+
+        if (sumOfChars > 0) {
+            checksum = Integer.toHexString(sumOfChars % 256).toUpperCase();
+            return (checksum.length() == 1 ? "0" + checksum : checksum);
+        }
+
+        return checksum;
     }
 
     private static boolean waitForAck(int timeoutMs) {
