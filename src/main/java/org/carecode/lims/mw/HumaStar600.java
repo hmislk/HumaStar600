@@ -350,7 +350,7 @@ public class HumaStar600 {
 
     private static void handlePatient(String[] fields) {
         String patientId = fields.length > 2 ? fields[2] : "Unknown";
-
+        
         // Debug log the patient fields
         logger.info("Patient record fields: " + String.join(" | ", fields));
 
@@ -364,7 +364,6 @@ public class HumaStar600 {
         } else {
             patientNameRaw = "Unknown Patient";
         }
-
         // Handle name parsing - split by ^ if present
         String fullName;
         if (patientNameRaw.contains("^")) {
@@ -379,7 +378,6 @@ public class HumaStar600 {
         } else {
             fullName = patientNameRaw; // Use as-is
         }
-
         logger.info("Parsed patient - ID: " + patientId + ", Name: " + fullName);
 
         currentPatient = new PatientRecord(

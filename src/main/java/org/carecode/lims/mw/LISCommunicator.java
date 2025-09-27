@@ -36,6 +36,8 @@ public class LISCommunicator {
             // Step 1: Query LIMS for patient and test data
             WorkingListData workingListData = queryLIMSForWorkingList(sampleId);
 
+            System.out.println("workingListData = " + workingListData.patientId);
+            
             if (workingListData == null) {
                 logger.warn("No working list data found for sample ID: " + sampleId + " - sending empty response");
                 HumaStar600.sendEmptyWorkingListResponse();
@@ -393,11 +395,13 @@ public class LISCommunicator {
             // Extract patient information from DataBundle
             PatientRecord patient = dataBundle.getPatientRecord();
             if (patient != null) {
-                workingList.patientId = patient.getPatientId();
+                workingList.patientId = String.valueOf(patient.getPatientId());
                 workingList.patientName = patient.getPatientName();
                 workingList.patientSex = patient.getPatientSex();
                 workingList.dateOfBirth = patient.getDob();
             }
+            
+            System.out.println("patientId1 = " + patient.getPatientId());
 
             // Extract test orders from OrderRecords in DataBundle
             if (dataBundle.getOrderRecords() != null && !dataBundle.getOrderRecords().isEmpty()) {
