@@ -2,10 +2,16 @@ package org.carecode.lims.mw;
 
 import com.google.gson.Gson;
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileWriter;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.PrintWriter;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.Map;
 import org.apache.logging.log4j.Logger;
@@ -304,12 +310,51 @@ public class LISCommunicator {
                 in.close();
             }
 
+            writeResultLog(dataBundle);
+
         } catch (Exception e) {
             logger.error("=== LIMS Communication Error ===");
             logger.error("URL: " + pushResultsEndpoint);
             logger.error("Payload: " + jsonInputString);
             logger.error("Error Details: ", e);
             logger.error("===============================");
+        }
+    }
+
+    private void writeResultLog(DataBundle dataBundle) {
+        try {
+            String logDir = "D:\\middlewere_logs\\humastar600_logs\\result_log";
+            File dir = new File(logDir);
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+
+            String dateStr = LocalDate.now().format(DateTimeFormatter.ofPattern("yyyy.MM.dd"));
+            File logFile = new File(dir, "humastar600_" + dateStr + ".txt");
+
+            String patientName = "";
+            if (dataBundle.getPatientRecord() != null && dataBundle.getPatientRecord().getPatientName() != null) {
+                patientName = dataBundle.getPatientRecord().getPatientName();
+            }
+
+            String timestamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
+
+            try (PrintWriter writer = new PrintWriter(new FileWriter(logFile, true))) {
+                if (dataBundle.getResultsRecords() != null) {
+                    for (ResultsRecord rr : dataBundle.getResultsRecords()) {
+                        String sampleId   = rr.getSampleId()          != null ? rr.getSampleId()          : "";
+                        String testCode   = rr.getTestCode()           != null ? rr.getTestCode()           : "";
+                        String resultVal  = rr.getResultValueString()  != null ? rr.getResultValueString()  : String.valueOf(rr.getResultValue());
+                        String unit       = rr.getResultUnits()        != null ? rr.getResultUnits()        : "";
+                        writer.println(timestamp + " | " + patientName + " | " + sampleId + " | " + testCode + " | " + resultVal + " | " + unit);
+                    }
+                }
+            }
+
+            logger.info("Result log written: " + logFile.getAbsolutePath());
+
+        } catch (Exception e) {
+            logger.error("Failed to write result log", e);
         }
     }
 
